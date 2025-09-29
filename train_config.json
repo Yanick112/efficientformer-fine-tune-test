@@ -1,0 +1,5 @@
+{
+    "model_name": "snap-research/efficientformer-l1-300",
+    "train_dir": "/path/to/train",
+    "val_dir": "/path/to/val"
+}

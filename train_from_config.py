@@ -23,23 +23,7 @@ from transformers import (
 # =========================
 # 常量定义
 # =========================
-DEFAULT_CONFIG: Dict[str, Any] = {
-    "model_name": "snap-research/efficientformer-l1-300",
-    "output_dir": "./outputs-efl1",
-    "epochs": 10,
-    "bs": 64,
-    "lr": 5e-4,
-    "wd": 0.05,
-    "num_workers": 8,
-    "fp16": False,
-    "bf16": False,
-    "freeze_backbone": False,
-    "seed": 42,
-    "dropout": 0.1,
-    "image_size": 300,
-}
-
-REQUIRED_KEYS = {"model_name", "train_dir", "val_dir"}
+DEFAULT_CONFIG: Dict[str, Any] = {}
 
 
 # =========================
@@ -131,71 +115,22 @@ class CETrainer(Trainer):
 # 配置处理
 # =========================
 def load_config(path: str) -> Dict[str, Any]:
-    """读取 JSON 配置并做基础校验。"""
-
-    if not os.path.exists(path):
-        raise FileNotFoundError(f"配置文件不存在: {path}")
+    """读取 JSON 配置并原样返回。"""
 
     with open(path, "r", encoding="utf-8") as f:
         raw_cfg = json.load(f)
 
     if not isinstance(raw_cfg, dict):
-        raise ValueError("配置文件根对象必须是 JSON 对象")
+        raise ValueError("配置文件需为 JSON 对象")
 
-    missing = REQUIRED_KEYS - raw_cfg.keys()
-    if missing:
-        raise ValueError(f"配置缺少必填项: {sorted(missing)}")
-
-    cfg = {**DEFAULT_CONFIG, **raw_cfg}
-
-    _ensure_types(cfg)
-    _ensure_paths(cfg)
-
-    return cfg
-
-
-def _ensure_types(cfg: Dict[str, Any]) -> None:
-    """验证字段类型，避免隐式错误。"""
-
-    int_keys = {"epochs", "bs", "num_workers", "seed", "image_size"}
-    float_keys = {"lr", "wd", "dropout"}
-    bool_keys = {"fp16", "bf16", "freeze_backbone"}
-
-    for key in int_keys:
-        if not isinstance(cfg[key], int):
-            raise TypeError(f"配置项 {key} 需为整数")
-    for key in float_keys:
-        if not isinstance(cfg[key], (int, float)):
-            raise TypeError(f"配置项 {key} 需为浮点数")
-    for key in bool_keys:
-        if not isinstance(cfg[key], bool):
-            raise TypeError(f"配置项 {key} 需为布尔值")
-
-    if not isinstance(cfg["model_name"], str):
-        raise TypeError("配置项 model_name 需为字符串")
-    if not isinstance(cfg["output_dir"], str):
-        raise TypeError("配置项 output_dir 需为字符串")
-
-
-def _ensure_paths(cfg: Dict[str, Any]) -> None:
-    """确保关键路径存在或可以创建。"""
-
-    train_dir = cfg["train_dir"]
-    val_dir = cfg["val_dir"]
-    if not os.path.isdir(train_dir):
-        raise NotADirectoryError(f"训练集目录不存在: {train_dir}")
-    if not os.path.isdir(val_dir):
-        raise NotADirectoryError(f"验证集目录不存在: {val_dir}")
-
-    output_dir = cfg["output_dir"]
-    os.makedirs(output_dir, exist_ok=True)
+    return raw_cfg
 
 
 # =========================
 # 主流程
 # =========================
 def build_datasets(cfg: Dict[str, Any]) -> Dict[str, Dataset]:
-    image_size = cfg["image_size"]
+    image_size = cfg.get("image_size", 300)
 
     train_tf = T.Compose([
         T.Resize(int(image_size * 1.1)),
@@ -216,17 +151,17 @@ def build_datasets(cfg: Dict[str, Any]) -> Dict[str, Dataset]:
 
 def build_training_args(cfg: Dict[str, Any]) -> TrainingArguments:
     base_kwargs = dict(
-        output_dir=cfg["output_dir"],
-        num_train_epochs=cfg["epochs"],
-        per_device_train_batch_size=cfg["bs"],
-        per_device_eval_batch_size=max(1, cfg["bs"] // 2),
-        learning_rate=cfg["lr"],
-        weight_decay=cfg["wd"],
+        output_dir=cfg.get("output_dir", "./outputs-efl1"),
+        num_train_epochs=cfg.get("epochs", 10),
+        per_device_train_batch_size=cfg.get("bs", 64),
+        per_device_eval_batch_size=max(1, cfg.get("bs", 64) // 2),
+        learning_rate=cfg.get("lr", 5e-4),
+        weight_decay=cfg.get("wd", 0.05),
         lr_scheduler_type="cosine",
         logging_steps=50,
-        dataloader_num_workers=cfg["num_workers"],
-        fp16=cfg["fp16"],
-        bf16=cfg["bf16"],
+        dataloader_num_workers=cfg.get("num_workers", 8),
+        fp16=cfg.get("fp16", False),
+        bf16=cfg.get("bf16", False),
     )
 
     sig = signature(TrainingArguments.__init__)
@@ -262,13 +197,13 @@ def build_training_args(cfg: Dict[str, Any]) -> TrainingArguments:
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--config", type=str, default=os.path.join("config", "train_config.json"))
+    parser.add_argument("--config", type=str, default="train_config.json")
     args = parser.parse_args()
 
     cfg = load_config(args.config)
 
-    torch.manual_seed(cfg["seed"])
-    np.random.seed(cfg["seed"])
+    torch.manual_seed(cfg.get("seed", 42))
+    np.random.seed(cfg.get("seed", 42))
 
     processor = AutoImageProcessor.from_pretrained(cfg["model_name"], use_fast=True)
 
@@ -287,15 +222,16 @@ def main():
         ignore_mismatched_sizes=True,
     )
 
-    if cfg["freeze_backbone"]:
+    if cfg.get("freeze_backbone", False):
         for name, param in model.named_parameters():
             if "classifier" not in name and "score" not in name:
                 param.requires_grad = False
 
+    dropout = cfg.get("dropout", 0.1)
     if hasattr(model.config, "hidden_dropout_prob"):
-        model.config.hidden_dropout_prob = cfg["dropout"]
+        model.config.hidden_dropout_prob = dropout
     if hasattr(model.config, "attention_probs_dropout_prob"):
-        model.config.attention_probs_dropout_prob = cfg["dropout"]
+        model.config.attention_probs_dropout_prob = dropout
 
     collator = Collator(processor)
     training_args = build_training_args(cfg)
