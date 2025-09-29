@@ -1,7 +1,5 @@
 # train_from_config.py - 使用 JSON 配置驱动 EfficientFormer 训练流程
 
-import argparse
-import json
 import os
 from dataclasses import dataclass
 from inspect import signature
@@ -23,7 +21,28 @@ from transformers import (
 # =========================
 # 常量定义
 # =========================
-DEFAULT_CONFIG: Dict[str, Any] = {}
+DEFAULT_CONFIG: Dict[str, Any] = {
+    # 模型与数据路径
+    "model_name": "snap-research/efficientformer-l1-300",
+    "train_dir": "/data/MMMMMM/EfficientFormer/dataset/indoor67_split_selected/train",
+    "val_dir": "/data/MMMMMM/EfficientFormer/dataset/indoor67_split_selected/val",
+    "output_dir": "./outputs-efl2",
+
+    # 训练超参数
+    "epochs": 30,
+    "bs": 64,
+    "lr": 5e-4,
+    "wd": 0.05,
+    "num_workers": 8,
+    "fp16": False,
+    "bf16": False,
+    "freeze_backbone": False,
+    "dropout": 0.1,
+    "seed": 42,
+
+    # 数据预处理
+    "image_size": 300,
+}
 
 
 # =========================
@@ -112,21 +131,6 @@ class CETrainer(Trainer):
 
 
 # =========================
-# 配置处理
-# =========================
-def load_config(path: str) -> Dict[str, Any]:
-    """读取 JSON 配置并原样返回。"""
-
-    with open(path, "r", encoding="utf-8") as f:
-        raw_cfg = json.load(f)
-
-    if not isinstance(raw_cfg, dict):
-        raise ValueError("配置文件需为 JSON 对象")
-
-    return raw_cfg
-
-
-# =========================
 # 主流程
 # =========================
 def build_datasets(cfg: Dict[str, Any]) -> Dict[str, Dataset]:
@@ -196,11 +200,7 @@ def build_training_args(cfg: Dict[str, Any]) -> TrainingArguments:
 
 
 def main():
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--config", type=str, default="train_config.json")
-    args = parser.parse_args()
-
-    cfg = load_config(args.config)
+    cfg = DEFAULT_CONFIG.copy()
 
     torch.manual_seed(cfg.get("seed", 42))
     np.random.seed(cfg.get("seed", 42))
