@@ -1,0 +1,18 @@
+{
+    "model_name": "snap-research/efficientformer-l1-300",
+    "train_dir": "/path/to/train",
+    "val_dir": "/path/to/val",
+    "output_dir": "./outputs-efl1",
+    "epochs": 10,
+    "bs": 64,
+    "lr": 0.0005,
+    "wd": 0.05,
+    "num_workers": 8,
+    "fp16": false,
+    "bf16": false,
+    "freeze_backbone": false,
+    "seed": 42,
+    "dropout": 0.1,
+    "image_size": 300
+}
+
