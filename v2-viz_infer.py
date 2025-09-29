@@ -22,14 +22,14 @@ IMG_EXTS = {".jpg", ".jpeg", ".png", ".bmp", ".webp", ".tif", ".tiff"}
 DEFAULT_CFG = {
     # 二选一：
     # A) 指定 timm 的模型名使用预训练（ImageNet-1K）
-    "model": "efficientformerv2_l",       # s0/s1/s2/l
+    "model": "efficientformerv2_s0",       # s0/s1/s2/l
     # B) 指定你自己训练保存的 best.pt（包含 model.state_dict() 与 classes）
-    "ckpt": "",
+    "ckpt": "/data/MMMMMM/EfficientFormer/output/outputs-eformerV2-s0/best.pt",
 
     "image_size": 224,                      # 300 或 450
     "input_dir": "/data/MMMMMM/EfficientFormer/dataset/【室内标准】测试包精选",
-    "out_dir": "./output/viz_preds_v2-l",
-    "csv": "./output/viz_preds_v2-l/predictions.csv",
+    "out_dir": "./output/viz_preds_v2-s0",
+    "csv": "./output/viz_preds_v2-s0/predictions.csv",
     "batch": 64,
     "topk": 5,
     "font": "",

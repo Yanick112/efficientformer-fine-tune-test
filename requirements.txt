@@ -1,0 +1,8 @@
+numpy
+Pillow
+scikit-learn
+timm
+torch
+torchvision
+trackio
+transformers
