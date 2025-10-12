@@ -1,8 +1,10 @@
 # trainv2_trackio.py - EfficientFormerV2 训练脚本，集成 Trackio 实验跟踪
 
+import json
 import os
 import math
 import random
+from contextlib import nullcontext
 from copy import deepcopy
 from pathlib import Path
 from typing import Any, Dict, Optional
@@ -29,9 +31,11 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     "model_name": "efficientformerv2_s0",   # 支持 s0/s1/s2/l
     "pretrained": True,
     "image_size": 224,
-    "train_dir": "/data/MMMMMM/EfficientFormer/dataset/indoor67_split/train",
-    "val_dir": "/data/MMMMMM/EfficientFormer/dataset/indoor67_split/val",
-    "output_dir": "./output/outputs-eformerV2-s0",
+
+    # 数据集路径
+    "train_dir": "/data/MMMMMM/Data-processing/data/collov_user_image/ios_vip_1011_all_input_Classify",
+    "val_dir": "/data/MMMMMM/Data-processing/data/collov_user_image/android_vip_1012_extracted/input_classify_val",
+    "output_dir": "./output/outputs-eformerV2-s0-1012-2",
 
     # 训练超参数
     "epochs": 30,
@@ -49,12 +53,15 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     "color_jitter": 0.4,
     "aa": "rand-m9-mstd0.5",
     "reprob": 0.25,
+    "checkpoint_interval": 0,
+
+    "drop_last": False,
 
     # Trackio 相关
     "trackio": {
         "enabled": True,
         "project": "efficientformer-v2",
-        "run_name": "efficientformerv2-s0",
+        "run_name": "efficientformerv2-s0-1012-2",
         "space_id": None,
         "log_interval": 50,
         "show_dashboard": True,
@@ -177,6 +184,7 @@ def main(cfg_override: Optional[Dict[str, Any]] = None):
     random.seed(cfg["seed"])
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    amp_enabled = cfg.get("amp", True) and device.type == "cuda"
 
     train_tf = build_transforms(cfg, True)
     val_tf = build_transforms(cfg, False)
@@ -191,7 +199,7 @@ def main(cfg_override: Optional[Dict[str, Any]] = None):
         train_ds,
         batch_size=cfg["bs"],
         shuffle=True,
-        drop_last=True,
+        drop_last=cfg.get("drop_last", True),
         **loader_kwargs,
     )
     val_loader = DataLoader(
@@ -226,12 +234,45 @@ def main(cfg_override: Optional[Dict[str, Any]] = None):
         scheduler = torch.optim.lr_scheduler.StepLR(optimizer, step_size=30, gamma=0.1)
 
     criterion = nn.CrossEntropyLoss(label_smoothing=cfg.get("label_smoothing", 0.0))
-    scaler = torch.cuda.amp.GradScaler(enabled=cfg.get("amp", True))
+    if device.type == "cuda":
+        scaler = torch.amp.GradScaler("cuda", enabled=amp_enabled)
+    else:
+        scaler = torch.amp.GradScaler(enabled=False)
 
     os.makedirs(cfg["output_dir"], exist_ok=True)
 
     best_acc = 0.0
     global_step = 0
+
+    def save_checkpoint(epoch: int, is_best: bool = False):
+        suffix = f"epoch{epoch:03d}-best" if is_best else f"epoch{epoch:03d}"
+        ckpt_path = Path(cfg["output_dir"]) / f"checkpoint-{suffix}.pt"
+        torch.save(
+            {
+                "model": model.state_dict(),
+                "cfg": cfg,
+                "classes": train_ds.classes,
+                "epoch": epoch,
+                "best_acc1": best_acc,
+                "is_best": is_best,
+            },
+            ckpt_path,
+        )
+
+        cfg_path = Path(cfg["output_dir"]) / f"checkpoint-{suffix}.json"
+        with cfg_path.open("w", encoding="utf-8") as f:
+            json.dump(
+                {
+                    "epoch": epoch,
+                    "best_acc1": best_acc,
+                    "cfg": cfg,
+                    "classes": train_ds.classes,
+                    "is_best": is_best,
+                },
+                f,
+                ensure_ascii=False,
+                indent=2,
+            )
 
     try:
         for epoch in range(cfg["epochs"]):
@@ -244,7 +285,8 @@ def main(cfg_override: Optional[Dict[str, Any]] = None):
                 labels = batch["label"].to(device, non_blocking=True)
 
                 optimizer.zero_grad(set_to_none=True)
-                with torch.cuda.amp.autocast(enabled=cfg.get("amp", True)):
+                autocast_ctx = torch.amp.autocast("cuda", enabled=amp_enabled) if device.type == "cuda" else nullcontext()
+                with autocast_ctx:
                     logits = model(images)
                     loss = criterion(logits, labels)
 
@@ -294,18 +336,10 @@ def main(cfg_override: Optional[Dict[str, Any]] = None):
                     "val_acc5": acc5,
                 })
 
+            is_new_best = False
             if acc1 > best_acc:
                 best_acc = acc1
-                torch.save(
-                    {
-                        "model": model.state_dict(),
-                        "cfg": cfg,
-                        "classes": train_ds.classes,
-                        "epoch": epoch + 1,
-                        "best_acc1": best_acc,
-                    },
-                    Path(cfg["output_dir"]) / "best.pt",
-                )
+                is_new_best = True
                 if trackio_run:
                     trackio.log({
                         "phase": "checkpoint",
@@ -313,6 +347,11 @@ def main(cfg_override: Optional[Dict[str, Any]] = None):
                         "global_step": global_step,
                         "best_acc1": best_acc,
                     })
+
+            interval = max(0, int(cfg.get("checkpoint_interval", 0)))
+            should_save_interval = interval and (epoch + 1) % interval == 0
+            if is_new_best or should_save_interval:
+                save_checkpoint(epoch + 1, is_best=is_new_best)
 
         print(f"Best acc1: {best_acc:.4f}")
         if trackio_run:

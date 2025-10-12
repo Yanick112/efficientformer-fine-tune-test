@@ -8,6 +8,7 @@ import argparse, os, csv
 from pathlib import Path
 from typing import List, Tuple
 from PIL import Image, ImageOps, ImageDraw, ImageFont
+from collections import defaultdict
 
 import torch
 import torch.nn as nn
@@ -24,12 +25,12 @@ DEFAULT_CFG = {
     # A) 指定 timm 的模型名使用预训练（ImageNet-1K）
     "model": "efficientformerv2_s0",       # s0/s1/s2/l
     # B) 指定你自己训练保存的 best.pt（包含 model.state_dict() 与 classes）
-    "ckpt": "/data/MMMMMM/EfficientFormer/output/outputs-eformerV2-s0/best.pt",
+    "ckpt": "/data/MMMMMM/Finetune/EfficientFormer/output/outputs-eformerV2-s0-1012-2/checkpoint-epoch028.pt",
 
-    "image_size": 224,                      # 300 或 450
-    "input_dir": "/data/MMMMMM/EfficientFormer/dataset/【室内标准】测试包精选",
-    "out_dir": "./output/viz_preds_v2-s0",
-    "csv": "./output/viz_preds_v2-s0/predictions.csv",
+    "image_size": 224,
+    "input_dir": "/data/MMMMMM/Data-processing/data/collov_user_image/android_vip_1012_extracted/input_classify_val",
+    "out_dir": "./output/viz_preds_v2-s0-1012-2-1",
+    "csv": "./output/viz_preds_v2-s0-1012-2-1/predictions.csv",
     "batch": 64,
     "topk": 5,
     "font": "",
@@ -204,6 +205,9 @@ def main():
     header = ["filepath", "top1_label", "top1_prob"]
     for k in range(cfg["topk"]):
         header += [f"top{k+1}_label", f"top{k+1}_prob"]
+    accuracy_enabled = any(len(p.relative_to(root).parts) > 1 for p in files)
+    if accuracy_enabled:
+        header += ["ground_truth", "is_correct"]
     writer.writerow(header)
 
     # 字体
@@ -214,6 +218,11 @@ def main():
     tfm = build_transform(cfg["image_size"])
 
     # 推理循环
+    accuracy_total = 0
+    accuracy_correct = 0
+    per_label_total = defaultdict(int)
+    per_label_correct = defaultdict(int)
+
     with torch.no_grad():
         for i in range(0, len(files), cfg["batch"]):
             batch_paths = files[i : i + cfg["batch"]]
@@ -261,15 +270,38 @@ def main():
                 print(f"{rel} -> {top1_label} ({top1_prob:.3f})")
 
                 # CSV 行
+                if accuracy_enabled:
+                    parts = rel.parts
+                    gt_label = parts[0] if len(parts) > 1 else ""
+                    normalized_gt = gt_label.strip().lower()
+                    normalized_pred = top1_label.strip().lower()
+                    match = normalized_gt == normalized_pred and normalized_gt != ""
+                    if normalized_gt:
+                        accuracy_total += 1
+                        per_label_total[normalized_gt] += 1
+                        if match:
+                            accuracy_correct += 1
+                            per_label_correct[normalized_gt] += 1
                 row = [str(rel), top1_label, f"{top1_prob:.6f}"]
                 for k in range(topk):
                     cls_idx = int(indices[j, k].item())
                     lbl = id2label[cls_idx] if cls_idx < len(id2label) else f"CLASS_{cls_idx}"
                     prob = float(values[j, k].item())
                     row += [lbl, f"{prob:.6f}"]
+                if accuracy_enabled:
+                    row += [gt_label if len(rel.parts) > 1 else "", "1" if match else "0"]
                 writer.writerow(row)
 
     fcsv.close()
+    if accuracy_enabled and accuracy_total:
+        accuracy = accuracy_correct / accuracy_total
+        print(f"\nAccuracy summary: {accuracy_correct}/{accuracy_total} = {accuracy:.4f}")
+        for label, total_count in sorted(per_label_total.items()):
+            correct_count = per_label_correct.get(label, 0)
+            rate = correct_count / total_count if total_count else 0.0
+            print(f"  {label}: {correct_count}/{total_count} = {rate:.4f}")
+    else:
+        print("\n未检测到标注目录，跳过准确率统计")
     print(f"\nDone. Images saved to: {out_root}\nCSV: {csv_path}")
     return
 
