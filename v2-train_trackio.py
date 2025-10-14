@@ -4,6 +4,7 @@ import json
 import os
 import math
 import random
+from collections import Counter
 from contextlib import nullcontext
 from copy import deepcopy
 from pathlib import Path
@@ -12,7 +13,7 @@ from typing import Any, Dict, Optional
 import numpy as np
 import torch
 import torch.nn as nn
-from torch.utils.data import DataLoader, Dataset
+from torch.utils.data import DataLoader, Dataset, WeightedRandomSampler
 from torchvision import datasets as tvds, transforms as T
 import timm
 from timm.data.constants import IMAGENET_DEFAULT_MEAN, IMAGENET_DEFAULT_STD
@@ -33,9 +34,11 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     "image_size": 224,
 
     # 数据集路径
-    "train_dir": "/data/MMMMMM/Data-processing/data/collov_user_image/ios_vip_1011_all_input_Classify",
-    "val_dir": "/data/MMMMMM/Data-processing/data/collov_user_image/android_vip_1012_extracted/input_classify_val",
-    "output_dir": "./output/outputs-eformerV2-s0-1012-2",
+    "train_dir": "/data/MMMMMM/Data-processing/data/collov_user_image/ios_merged_1013_input_classify",
+    
+    "val_dir": "/data/MMMMMM/Data-processing/data/collov_user_image/android_vip_1012_extracted/input_classify",
+
+    "output_dir": "./output/outputs-eformerV2-s0-1013-003",
 
     # 训练超参数
     "epochs": 30,
@@ -56,12 +59,14 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     "checkpoint_interval": 0,
 
     "drop_last": False,
+    "balance_classes": False,
+    "balance_beta": 0.9999,
 
     # Trackio 相关
     "trackio": {
         "enabled": True,
         "project": "efficientformer-v2",
-        "run_name": "efficientformerv2-s0-1012-2",
+        "run_name": "efficientformerv2-s0-1013-003",
         "space_id": None,
         "log_interval": 50,
         "show_dashboard": True,
@@ -195,10 +200,25 @@ def main(cfg_override: Optional[Dict[str, Any]] = None):
         "num_workers": cfg.get("num_workers", 8),
         "pin_memory": True,
     }
+    sampler = None
+    if cfg.get("balance_classes", False):
+        target_counts = Counter(train_ds.ds.targets)
+        beta = float(cfg.get("balance_beta", 0.9999))
+        beta = min(max(beta, 0.0), 0.99999)
+        class_weights = {}
+        for cls, count in target_counts.items():
+            if count <= 0:
+                class_weights[cls] = 0.0
+            else:
+                class_weights[cls] = (1.0 - beta) / (1.0 - beta ** count)
+        weights = [class_weights[label] for label in train_ds.ds.targets]
+        sampler = WeightedRandomSampler(weights=weights, num_samples=len(weights), replacement=True)
+
     train_loader = DataLoader(
         train_ds,
         batch_size=cfg["bs"],
-        shuffle=True,
+        shuffle=(sampler is None),
+        sampler=sampler,
         drop_last=cfg.get("drop_last", True),
         **loader_kwargs,
     )
@@ -242,11 +262,15 @@ def main(cfg_override: Optional[Dict[str, Any]] = None):
     os.makedirs(cfg["output_dir"], exist_ok=True)
 
     best_acc = 0.0
+    best_epoch = 0
     global_step = 0
 
+    def checkpoint_stem(epoch: int) -> str:
+        return f"checkpoint-epoch{epoch:03d}"
+
     def save_checkpoint(epoch: int, is_best: bool = False):
-        suffix = f"epoch{epoch:03d}-best" if is_best else f"epoch{epoch:03d}"
-        ckpt_path = Path(cfg["output_dir"]) / f"checkpoint-{suffix}.pt"
+        stem = checkpoint_stem(epoch)
+        ckpt_path = Path(cfg["output_dir"]) / f"{stem}.pt"
         torch.save(
             {
                 "model": model.state_dict(),
@@ -259,7 +283,7 @@ def main(cfg_override: Optional[Dict[str, Any]] = None):
             ckpt_path,
         )
 
-        cfg_path = Path(cfg["output_dir"]) / f"checkpoint-{suffix}.json"
+        cfg_path = Path(cfg["output_dir"]) / f"{stem}.json"
         with cfg_path.open("w", encoding="utf-8") as f:
             json.dump(
                 {
@@ -273,6 +297,24 @@ def main(cfg_override: Optional[Dict[str, Any]] = None):
                 ensure_ascii=False,
                 indent=2,
             )
+
+    def mark_best_checkpoint(epoch: int):
+        stem = checkpoint_stem(epoch)
+        base = Path(cfg["output_dir"])
+        src_pt = base / f"{stem}.pt"
+        src_json = base / f"{stem}.json"
+        dst_pt = base / f"{stem}-best.pt"
+        dst_json = base / f"{stem}-best.json"
+
+        if dst_pt.exists():
+            dst_pt.unlink()
+        if dst_json.exists():
+            dst_json.unlink()
+
+        if src_pt.exists():
+            src_pt.rename(dst_pt)
+        if src_json.exists():
+            src_json.rename(dst_json)
 
     try:
         for epoch in range(cfg["epochs"]):
@@ -339,6 +381,7 @@ def main(cfg_override: Optional[Dict[str, Any]] = None):
             is_new_best = False
             if acc1 > best_acc:
                 best_acc = acc1
+                best_epoch = epoch + 1
                 is_new_best = True
                 if trackio_run:
                     trackio.log({
@@ -359,6 +402,9 @@ def main(cfg_override: Optional[Dict[str, Any]] = None):
             print("Trackio 日志已写入，可通过 `trackio show` 查看。")
             if trackio_cfg.get("show_dashboard"):
                 trackio.show(project=trackio_cfg.get("project"))
+
+        if best_epoch:
+            mark_best_checkpoint(best_epoch)
 
     finally:
         if trackio_run:

@@ -1,0 +1,30 @@
+# 模型转换所需的额外依赖
+
+# 基础依赖（已在 requirements.txt 中）
+torch
+timm
+
+# ONNX 导出
+onnx>=1.12.0
+
+# TFLite 转换（Android）- 使用 Google 官方工具
+# ai-edge-torch>=0.1.0  # ⚠️ 已禁用：与 jax/tensorflow 存在严重版本冲突
+# 注意：ai-edge-torch 需要特定版本的 jax、tensorflow 等依赖，与当前环境不兼容
+# 建议：使用 ONNX Runtime Mobile 代替 TFLite 进行 Android 部署
+
+# Core ML 转换（iOS）
+coremltools>=6.0
+
+# ONNX Runtime 推理（推荐用于移动端部署）
+onnxruntime>=1.12.0  # CPU 版本
+# onnxruntime-gpu>=1.12.0  # GPU 版本（可选）
+
+# 使用说明：
+# 1. 默认导出：ONNX + CoreML（推荐）
+#    python v2-convert_to_mobile.py
+#
+# 2. 只导出 ONNX
+#    python v2-convert_to_mobile.py --no_coreml
+#
+# 3. Android 部署建议：使用 ONNX Runtime Mobile 而非 TFLite
+

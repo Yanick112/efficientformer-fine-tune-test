@@ -25,13 +25,17 @@ DEFAULT_CFG = {
     # A) 指定 timm 的模型名使用预训练（ImageNet-1K）
     "model": "efficientformerv2_s0",       # s0/s1/s2/l
     # B) 指定你自己训练保存的 best.pt（包含 model.state_dict() 与 classes）
-    "ckpt": "/data/MMMMMM/Finetune/EfficientFormer/output/outputs-eformerV2-s0-1012-2/checkpoint-epoch028.pt",
+
+    "ckpt": "/data/MMMMMM/Finetune/EfficientFormer/output/outputs-eformerV2-s0-1013-003/checkpoint-epoch022-best.pt",
 
     "image_size": 224,
-    "input_dir": "/data/MMMMMM/Data-processing/data/collov_user_image/android_vip_1012_extracted/input_classify_val",
-    "out_dir": "./output/viz_preds_v2-s0-1012-2-1",
-    "csv": "./output/viz_preds_v2-s0-1012-2-1/predictions.csv",
-    "batch": 64,
+
+    "input_dir": "/data/MMMMMM/Data-processing/data/collov_user_image/android_vip_1012_extracted/input_classify",
+
+    "out_dir": "./output/viz_preds_v2-s0-1013-003",
+    "csv": "./output/viz_preds_v2-s0-1013-003/predictions.csv",
+
+    "batch": 256,
     "topk": 5,
     "font": "",
     "max_side": 1280,                       # 可视化最长边
